@@ -1,0 +1,127 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "vmName": { "type": "string" },
+    "adminUsername": { "type": "string", "defaultValue": "ubuntu" },
+    "vnetName": { "type": "string", "defaultValue": "mc01-vnet" },
+    "subnetName": { "type": "string", "defaultValue": "default" },
+    "adminPublicKey": { "type": "securestring" }
+  },
+  "variables": {
+    "vmSize": "Standard_D8s_v3",
+    "imagePublisher": "Canonical",
+    "imageOffer": "ubuntu-24_04-lts",
+    "imageSku": "server",
+    "location": "eastus"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Network/publicIPAddresses",
+      "apiVersion": "2023-05-01",
+      "name": "[concat(parameters('vmName'), '-ip')]",
+      "location": "[variables('location')]",
+      "sku": { "name": "Standard" },
+      "properties": { "publicIPAllocationMethod": "Static" },
+      "tags": { "env": "dev" }
+    },
+    {
+      "type": "Microsoft.Network/networkInterfaces",
+      "apiVersion": "2023-05-01",
+      "name": "[concat(parameters('vmName'), '-nic')]",
+      "location": "[variables('location')]",
+      "dependsOn": [ "[concat('Microsoft.Network/publicIPAddresses/', parameters('vmName'), '-ip')]" ],
+      "properties": {
+        "ipConfigurations": [
+          {
+            "name": "ipconfig1",
+            "properties": {
+              "publicIPAddress": { 
+                "id": "[resourceId('Microsoft.Network/publicIPAddresses', concat(parameters('vmName'), '-ip'))]",
+                "properties": { "deleteOption": "Delete" } 
+              },
+              "subnet": { "id": "[resourceId('Microsoft.Network/virtualNetworks/subnets', parameters('vnetName'), parameters('subnetName'))]" }
+            }
+          }
+        ],
+      "networkSecurityGroup": {
+        "id": "[resourceId('MicroCloudSiteManager', 'Microsoft.Network/networkSecurityGroups', 'mc01-nsg')]"
+    },
+        "nicType": "Standard",
+        "deleteOption": "Delete"
+      },
+      "tags": { "env": "dev" }
+    },
+    {
+      "type": "Microsoft.Compute/virtualMachines",
+      "apiVersion": "2023-09-01",
+      "name": "[parameters('vmName')]",
+      "location": "[variables('location')]",
+      "dependsOn": [ "[concat('Microsoft.Network/networkInterfaces/', parameters('vmName'), '-nic')]" ],
+      "properties": {
+        "hardwareProfile": { "vmSize": "[variables('vmSize')]" },
+        "storageProfile": {
+          "imageReference": {
+            "publisher": "[variables('imagePublisher')]",
+            "offer": "[variables('imageOffer')]",
+            "sku": "[variables('imageSku')]",
+            "version": "latest"
+          },
+          "osDisk": {
+            "createOption": "FromImage",
+            "managedDisk": { "storageAccountType": "Premium_LRS" },
+            "deleteOption": "Delete"
+          },
+          "dataDisks": [
+            {
+              "diskSizeGB": 256,
+              "lun": 0,
+              "createOption": "Empty",
+              "managedDisk": { "storageAccountType": "Standard_LRS" },
+              "deleteOption": "Delete"
+            }
+          ]
+        },
+        "osProfile": {
+          "computerName": "[parameters('vmName')]",
+          "adminUsername": "[parameters('adminUsername')]",
+          "linuxConfiguration": {
+            "disablePasswordAuthentication": true,
+            "ssh": {
+              "publicKeys": [
+                {
+                  "path": "[concat('/home/', parameters('adminUsername'), '/.ssh/authorized_keys')]",
+                  "keyData": "[parameters('adminPublicKey')]"
+                }
+              ]
+            }
+          }
+        },
+        "networkProfile": {
+          "networkInterfaces": [
+            { 
+              "id": "[resourceId('Microsoft.Network/networkInterfaces', concat(parameters('vmName'), '-nic'))]",
+              "properties": { "deleteOption": "Delete" }
+            }
+          ]
+        }
+      },
+      "tags": { "env": "dev" }
+    },
+    {
+      "type": "Microsoft.DevTestLab/schedules",
+      "apiVersion": "2018-09-15",
+      "name": "[concat('shutdown-computevm-', parameters('vmName'))]",
+      "location": "[variables('location')]",
+      "dependsOn": [ "[concat('Microsoft.Compute/virtualMachines/', parameters('vmName'))]" ],
+      "properties": {
+        "status": "Enabled",
+        "taskType": "ComputeVmShutdownTask",
+        "dailyRecurrence": { "time": "2359" },
+        "timeZoneId": "Singapore Standard Time",
+        "targetResourceId": "[resourceId('Microsoft.Compute/virtualMachines', parameters('vmName'))]"
+      }
+    }
+  ]
+}
+
